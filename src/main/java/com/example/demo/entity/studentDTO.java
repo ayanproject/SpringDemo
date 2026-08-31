@@ -6,7 +6,8 @@ public class studentDTO {
 
     private String name;
 
-    @Column(unique = true)
+
+
     private String email;
 
     public String getName() {

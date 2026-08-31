@@ -1,6 +1,7 @@
 package com.example.demo.service;
 
 import com.example.demo.entity.student;
+import com.example.demo.entity.studentDTO;
 import com.example.demo.repo.studentRepo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -19,7 +20,7 @@ public class studentService {
 
     PasswordEncoder passwordEncoder;
 
-    public student save(student student) {
+    public String save(student student) {
        String email= student.getEmail();
         Optional<student> element = studentRepo.findByEmail(student.getEmail());
 
@@ -35,7 +36,8 @@ public class studentService {
         student1.setStdSection(student.getStdSection());
         student1.setPassword(passwordEncoder.encode(student.getPassword()));
 
-        return studentRepo.save(student1);
+        studentRepo.save(student1);
+        return "Registration Successful";
 
     }
 }
