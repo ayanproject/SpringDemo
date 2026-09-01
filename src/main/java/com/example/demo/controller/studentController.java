@@ -1,5 +1,7 @@
 package com.example.demo.controller;
 
+import com.example.demo.OtpData;
+import com.example.demo.OtpRequest;
 import com.example.demo.entity.student;
 import com.example.demo.entity.studentDTO;
 import com.example.demo.repo.studentRepo;
@@ -23,38 +25,25 @@ import java.util.Optional;
 @RequestMapping("/api")
 @CrossOrigin("*")
 public class studentController {
-    @Autowired
-    studentService studentService;
-    @Autowired
-    studentRepo studentRepo;
-    @Autowired
-    PasswordEncoder passwordEncoder;
 
-    @PostMapping("/register")
-    private ResponseEntity<String> registerStudent(@RequestBody student student){
-        return ResponseEntity.status(HttpStatus.CREATED).body(studentService.save(student));
-    }
-    Map<String,String>emailDB=new HashMap<>();
-    @PostMapping("/otp-verify")
-    public ResponseEntity<?> verifyOtp(@RequestBody String email,String otp){
+    @Autowired
+    private studentService studentService;
 
-        if(otp.isEmpty()){
-            return ResponseEntity.ok("OTP field  can't be empty ");
-        }
-        if(email.isEmpty()){
-            return ResponseEntity.ok("email  field  can't be empty ");
-        }
-        if(!emailDB.containsKey(email)){
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Email not Found");
-        }
+    @Autowired
+    private studentRepo studentRepo;
 
-        if(!otp.equals(emailDB.get(email))){
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("OTP not verified ");
-        }
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("OTP  verified Successfully ");
-    }
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private JavaMailSender mailSender;
+
+    private final Map<String, OtpData> otpDB = new HashMap<>();
+
+
     @PostMapping("/login")
-    public ResponseEntity<String> loginStudent(@RequestBody student student) {
+    public ResponseEntity<String> loginStudent(
+            @RequestBody student student) {
 
         Optional<student> res =
                 studentRepo.findByEmail(student.getEmail());
@@ -64,78 +53,113 @@ public class studentController {
                     .status(HttpStatus.UNAUTHORIZED)
                     .body("Please register yourself first!");
         }
-        //Map<String,String>emailDB=new HashMap<>();
 
-        if (passwordEncoder.matches(
+        if (!passwordEncoder.matches(
                 student.getPassword(),
                 res.get().getPassword())) {
-            String mail= student.getEmail();
-            String otp=generateOtp(mail);
-            emailDB.put(mail,otp);
 
-            SimpleMailMessage message=new SimpleMailMessage();
-            JavaMailSender sender=new JavaMailSenderImpl();
-            message.setTo(mail);
-            message.setFrom("secure Organization");
-            message.setSubject("OTP Verification mail ...");
-            message.setText( "Hello,\n\n" +
-                    "Your One-Time Password (OTP) for student registration is:\n\n" +
-                    "        " + otp + "\n\n" +
-                    "This OTP is valid for 5 minutes.\n\n" +
-                    "Please do not share this OTP with anyone.\n\n" +
-                    "If you did not request this OTP, please ignore this email.\n\n" +
-                    "Regards,\n" +
-                    "Student Management System");
-            sender.send(message);
-
-
-            return ResponseEntity.ok("Login Successful");
+            return ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body("Invalid email or password");
         }
 
-        return ResponseEntity
-                .status(HttpStatus.UNAUTHORIZED)
-                .body("Invalid email or password ");
+        String email = student.getEmail();
+
+        // Generate OTP
+        String otp = generateOtp();
+
+        // OTP expires after 5 minutes
+        long expiryTime =
+                System.currentTimeMillis() + (5 * 60 * 1000);
+
+        otpDB.put(
+                email,
+                new OtpData(otp, expiryTime)
+        );
+
+        // Send email
+        SimpleMailMessage message = new SimpleMailMessage();
+
+        message.setTo(email);
+        message.setSubject("OTP Verification");
+        message.setText(
+                "Hello,\n\n" +
+                        "Your OTP is: " + otp + "\n\n" +
+                        "This OTP is valid for 5 minutes.\n\n" +
+                        "Please do not share this OTP with anyone.\n\n" +
+                        "Regards,\n" +
+                        "Student Management System"
+        );
+
+        mailSender.send(message);
+
+        return ResponseEntity.ok(
+                "Login credentials verified. OTP sent to your email."
+        );
     }
 
-    private String generateOtp(String mail) {
+
+    @PostMapping("/otp-verify")
+    public ResponseEntity<?> verifyOtp(
+            @RequestBody OtpRequest request) {
+
+        String email = request.getEmail();
+        String otp = request.getOtp();
+
+        if (email == null || email.trim().isEmpty()) {
+            return ResponseEntity
+                    .badRequest()
+                    .body("Email field can't be empty");
+        }
+
+        if (otp == null || otp.trim().isEmpty()) {
+            return ResponseEntity
+                    .badRequest()
+                    .body("OTP field can't be empty");
+        }
+
+        OtpData otpData = otpDB.get(email);
+
+        if (otpData == null) {
+            return ResponseEntity
+                    .status(HttpStatus.NOT_FOUND)
+                    .body("OTP not found or already used");
+        }
+
+        // Check expiry
+        if (System.currentTimeMillis()
+                > otpData.getExpiryTime()) {
+
+            otpDB.remove(email);
+
+            return ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body("OTP expired");
+        }
+
+        // Check OTP
+        if (!otp.equals(otpData.getOtp())) {
+            return ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body("Invalid OTP");
+        }
+
+        // OTP verified
+        otpDB.remove(email);
+
+        return ResponseEntity.ok(
+                "OTP verified successfully. Login completed."
+        );
+    }
+
+
+    private String generateOtp() {
+
         SecureRandom random = new SecureRandom();
-        int number = random.nextInt(900000) + 100000;
+
+        int number =
+                random.nextInt(900000) + 100000;
+
         return String.valueOf(number);
     }
-
-    @GetMapping("/getAll")
-    private ResponseEntity<?> getAllStudent(){
-      return ResponseEntity.ok(studentRepo.findAll());
-    }
-    @GetMapping("{idCard}")
-    private ResponseEntity<?> getStudentById(@PathVariable("idCard") Long id){
-        Optional<student> byId = studentRepo.findById(id);
-        if(byId.isEmpty()){
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-        }
-        return ResponseEntity.ok(byId);
-    }
-    @DeleteMapping("/{email}")
-    private ResponseEntity<?> deleteByEmail(@PathVariable String email ){
-        Optional<student> byEmail = studentRepo.findByEmail(email);
-        if(byEmail.isEmpty()){
-            System.out.println("Email Not Found ");
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
-        }
-        //studentRepo.deleteByEmail(email);
-        studentRepo.delete(byEmail.get());
-        return ResponseEntity.ok("User Deleted Successfully ");
-    }
-    @GetMapping("/student")
-    public String getStudent(@RequestParam("id") Long id) {
-        Optional<student> byId = studentRepo.findById(id);
-        if(byId.isEmpty()){
-
-        }
-        return "";
-    }
-
-
-
-
 }
